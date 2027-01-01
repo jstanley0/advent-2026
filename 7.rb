@@ -1,4 +1,5 @@
 require 'byebug'
+require 'chunky_png'
 
 class ShovelFinder
   AtInstruction = Struct.new(:x, :y) do
@@ -113,6 +114,16 @@ class ShovelFinder
       end
       file << "}\n"
     end
+
+    w = @locations.values.map(&:first).max / 10 + 1
+    h = @locations.values.map(&:last).max / 10 + 1
+    fg = ChunkyPNG::Color.rgb(255, 255, 255)
+    bg = ChunkyPNG::Color.rgb(0, 0, 0)
+    png = ChunkyPNG::Image.new(w, h, bg)
+    @locations.values.each do |x, y|
+      png[x / 10, y / 10] = fg
+    end
+    png.save("7.known_locations.png")
   end
 
 private
