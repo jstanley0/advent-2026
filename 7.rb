@@ -147,16 +147,19 @@ private
       end
       add_instruction($1, instruction)
     end
-    n = @instructions.size
-    infer_between_instructions
-    puts "inferred #{@instructions.size - n} between instructions"
-    n = @instructions.size
-    infer_offset_instructions
-    puts "inferred #{@instructions.size - n} offset instructions"
-    n = @instructions.size
-    add_reciprocal_instructions
-    puts "added #{@instructions.size - n} recriprocal instructions"
     merge_duplicates
+    loop do
+      n = @instructions.size
+      infer_between_instructions
+      puts "inferred #{@instructions.size - n} between instructions"
+      n = @instructions.size
+      infer_offset_instructions
+      puts "inferred #{@instructions.size - n} offset instructions"
+      n = @instructions.size
+      add_reciprocal_instructions
+      puts "added #{@instructions.size - n} recriprocal instructions"
+      break unless merge_duplicates
+    end
   end
 
   def coord_add(a, b)
@@ -279,9 +282,10 @@ private
   end
 
   def merge_duplicates
+    merged = false
     loop do
       dupes = find_duplicates
-      break if dupes.empty?
+      return merged if dupes.empty?
 
       puts "merging #{dupes.size} duplicates..."
 
@@ -298,6 +302,7 @@ private
       end
 
       @instructions = new_instructions
+      merged = true
     end
   end
 
