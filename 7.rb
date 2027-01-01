@@ -1,9 +1,11 @@
+require 'byebug'
+
 class ShovelFinder
   AtInstruction = Struct.new(:x, :y) do
     def ==(rhs); rhs.is_a?(AtInstruction) && x == rhs.x && y == rhs.y; end
   end
   OffsetInstruction = Struct.new(:dx, :dy, :from) do
-    def ==(rhs); rhs.is_a?(OffsetInstruction) && dx == rhs.dx && dy == rhs.dy; end
+    def ==(rhs); rhs.is_a?(OffsetInstruction) && dx == rhs.dx && dy == rhs.dy && from == rhs.from; end
   end
   BetweenInstruction = Struct.new(:a, :b) do
     def ==(rhs); rhs.is_a?(BetweenInstruction) && [a, b].sort == [rhs.a, rhs.b].sort; end
@@ -29,10 +31,18 @@ class ShovelFinder
 
     puts "#{sp}aborting due to cycle" if history.include?(thing)
     raise CycleError if history.include?(thing)
-    nh = history + [thing]
 
     instructions = @instructions[thing]
+    unless instructions
+      if (merged_key = @instructions.keys.find { it.split('_').include?(thing) })
+        puts "substituting merged key #{merged_key} for #{thing}"
+        thing = merged_key
+        instructions = @instructions[thing]
+      end
+    end
     raise "no instructions for #{thing}" unless instructions
+
+    nh = history + [thing]
 
     instructions.each_with_index do |inst, i|
       puts "#{sp}#{thing}: trying instruction #{i} of #{instructions.size}: #{inst.inspect}"
@@ -157,7 +167,7 @@ private
   end
 
   def find_duplicates
-    dupes = Set.new
+    dupes = {}
     @instructions.each do |thing1, instructions|
       instructions.each do |inst1|
         next if inst1.is_a?(AtInstruction)
@@ -167,7 +177,8 @@ private
             next if inst2.is_a?(AtInstruction)
 
             if thing1 != thing2 && inst1 == inst2
-              dupes << [thing1, thing2].sort
+              dupes[thing1] = ((dupes[thing1] || [thing1]) + (dupes[thing2] || [thing2])).uniq
+              dupes[thing2] = ((dupes[thing2] || [thing2]) + (dupes[thing1] || [thing1])).uniq
             end
           end
         end
@@ -184,12 +195,8 @@ private
       puts "merging #{dupes.size} duplicates..."
 
       replacements = {}
-      dupes.each do |thing1, thing2|
-        if thing1 == 'X' || thing1 == 'SHOVEL'
-          replacements[thing2] = thing1;
-        else
-          replacements[thing1] = thing2;
-        end
+      dupes.each do |thing, dupes|
+        replacements[thing] = dupes.sort.join('_')
       end
 
       new_instructions = {}
