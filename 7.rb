@@ -170,12 +170,8 @@ private
     dupes = {}
     @instructions.each do |thing1, instructions|
       instructions.each do |inst1|
-        next if inst1.is_a?(AtInstruction)
-
         @instructions.each do |thing2, instructions2|
           instructions2.each do |inst2|
-            next if inst2.is_a?(AtInstruction)
-
             if thing1 != thing2 && inst1 == inst2
               dupes[thing1] = ((dupes[thing1] || [thing1]) + (dupes[thing2] || [thing2])).uniq
               dupes[thing2] = ((dupes[thing2] || [thing2]) + (dupes[thing1] || [thing1])).uniq
@@ -196,7 +192,8 @@ private
 
       replacements = {}
       dupes.each do |thing, dupes|
-        replacements[thing] = dupes.sort.join('_')
+        # because dupes may be further merged on later passes
+        replacements[thing] = dupes.join('_').split('_').uniq.sort.join('_')
       end
 
       new_instructions = {}
