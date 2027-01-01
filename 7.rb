@@ -8,7 +8,7 @@ class ShovelFinder
   OffsetInstruction = Struct.new(:dx, :dy, :from) do
     def ==(rhs); rhs.is_a?(OffsetInstruction) && dx == rhs.dx && dy == rhs.dy && from == rhs.from; end
   end
-  BetweenInstruction = Struct.new(:a, :b) do
+  BetweenInstruction = Struct.new(:a, :b, :inferred) do
     def ==(rhs); rhs.is_a?(BetweenInstruction) && [a, b].sort == [rhs.a, rhs.b].sort; end
   end
   ExtrapolateInstruction = Struct.new(:a, :b) do
@@ -128,6 +128,11 @@ class ShovelFinder
 
 private
 
+  def add_instruction(thing, instruction)
+    @instructions[thing] ||= []
+    @instructions[thing] << instruction
+  end
+
   def parse_input(stream)
     stream.each_line do |line|
       instruction = case line
@@ -140,10 +145,17 @@ private
       else
         raise "unrecognized instruction: #{line}"
       end
-      @instructions[$1] ||= []
-      @instructions[$1] << instruction
+      add_instruction($1, instruction)
     end
-    infer_instructions
+    n = @instructions.size
+    infer_between_instructions
+    puts "inferred #{@instructions.size - n} between instructions"
+    n = @instructions.size
+    infer_offset_instructions
+    puts "inferred #{@instructions.size - n} offset instructions"
+    n = @instructions.size
+    add_reciprocal_instructions
+    puts "added #{@instructions.size - n} recriprocal instructions"
     merge_duplicates
   end
 
@@ -160,18 +172,90 @@ private
     coord_add(b, diff)
   end
 
-  def infer_instructions
+  def infer_between_instructions
+    inst_dup = @instructions.dup
+    inst_dup.each do |target1, instructions|
+      instructions.each do |hop1|
+        if hop1.is_a?(OffsetInstruction)
+          from1 = hop1.from
+
+          inst_dup.each do |target2, instructions2|
+            instructions2.each do |hop2|
+              if hop2.is_a?(OffsetInstruction)
+                from2 = hop2.from
+
+                if hop1.dx == hop2.dx && hop1.dy == hop2.dy
+                  if target1 == from2
+                    add_instruction(target1, BetweenInstruction.new(from1, target2, true))
+                  elsif target2 == from1
+                    add_instruction(target2, BetweenInstruction.new(from2, target1, true))
+                  end
+                elsif hop1.dx == -hop2.dx && hop1.dy == -hop2.dy
+                  if target1 == target2
+                    add_instruction(target1, BetweenInstruction.new(from1, from2, true))
+                  elsif from1 == from2
+                    add_instruction(from1, BetweenInstruction.new(target1, target2, true))
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def infer_offset_instructions
+    inst_dup = @instructions.dup
+    inst_dup.each do |target, instructions|
+      instructions.each do |offset_inst|
+        if offset_inst.is_a?(OffsetInstruction)
+          from = offset_inst.from
+          # target = from + offset_inst.d
+          inst_dup.each do |tween, instructions2|
+            instructions2.each do |between_inst|
+              if between_inst.is_a?(BetweenInstruction) && !between_inst.inferred
+                a = between_inst.a
+                b = between_inst.b
+                # tween = (a + b) / 2
+                if target == tween
+                  if from == a
+                    add_instruction(b, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween))
+                  elsif from == b
+                    add_instruction(a, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween))
+                  end
+                elsif target == a
+                  if from == tween
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, b))
+                  elsif from == b
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, b))
+                    add_instruction(a, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween))
+                  end
+                elsif target == b
+                  if from == tween
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, a))
+                  elsif from == a
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, a))
+                    add_instruction(b, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween))
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def add_reciprocal_instructions
     @instructions.dup.each do |thing, instructions|
       instructions.each do |inst|
         case inst
         when OffsetInstruction
-          @instructions[inst.from] ||= []
-          @instructions[inst.from] << OffsetInstruction.new(-inst.dx, -inst.dy, thing)
+          add_instruction(inst.from, OffsetInstruction.new(-inst.dx, -inst.dy, thing))
         when BetweenInstruction
-          @instructions[inst.a] ||= []
-          @instructions[inst.a] << ExtrapolateInstruction.new(inst.b, thing)
-          @instructions[inst.b] ||= []
-          @instructions[inst.b] << ExtrapolateInstruction.new(inst.a, thing)
+          add_instruction(inst.a, ExtrapolateInstruction.new(inst.b, thing))
+          add_instruction(inst.b, ExtrapolateInstruction.new(inst.a, thing))
         end
       end
     end
