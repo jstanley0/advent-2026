@@ -5,13 +5,13 @@ class ShovelFinder
   AtInstruction = Struct.new(:x, :y) do
     def ==(rhs); rhs.is_a?(AtInstruction) && x == rhs.x && y == rhs.y; end
   end
-  OffsetInstruction = Struct.new(:dx, :dy, :from) do
+  OffsetInstruction = Struct.new(:dx, :dy, :from, :tag) do
     def ==(rhs); rhs.is_a?(OffsetInstruction) && dx == rhs.dx && dy == rhs.dy && from == rhs.from; end
   end
-  BetweenInstruction = Struct.new(:a, :b, :inferred) do
+  BetweenInstruction = Struct.new(:a, :b, :tag) do
     def ==(rhs); rhs.is_a?(BetweenInstruction) && [a, b].sort == [rhs.a, rhs.b].sort; end
   end
-  ExtrapolateInstruction = Struct.new(:a, :b) do
+  ExtrapolateInstruction = Struct.new(:a, :b, :tag) do
     def ==(rhs); rhs.is_a?(ExtrapolateInstruction) && a == rhs.a && b == rhs.b; end
   end
   class CycleError < StandardError; end
@@ -97,40 +97,19 @@ class ShovelFinder
       break if @locations.size == last_known_count
     end
 
-    File.open("7.dot", "w") do |file|
-      file << "graph {\n"
-      @locations.keys.each do |thing|
-        file << "#{thing} [color=red]\n"
-      end
-      @instructions.each do |thing, instructions|
-        links = instructions.map do |inst|
-          a = []
-          a << inst.a if inst.respond_to?(:a)
-          a << inst.b if inst.respond_to?(:b)
-          a << inst.from if inst.respond_to?(:from)
-          a
-        end.flatten.uniq
-        file << "#{thing} -- {#{ links.join(" ") }}\n"
-      end
-      file << "}\n"
-    end
+    make_graph("after")
+    plot_known_locations
+  end
 
-    w = @locations.values.map(&:first).max / 10 + 1
-    h = @locations.values.map(&:last).max / 10 + 1
-    fg = ChunkyPNG::Color.rgb(255, 255, 255)
-    bg = ChunkyPNG::Color.rgb(0, 0, 0)
-    png = ChunkyPNG::Image.new(w, h, bg)
-    @locations.values.each do |x, y|
-      png[x / 10, y / 10] = fg
-    end
-    png.save("7.known_locations.png")
+  def explore_further
+    puts "unique locations: #{@locations.values.uniq.size}"
   end
 
 private
 
   def add_instruction(thing, instruction)
     @instructions[thing] ||= []
-    @instructions[thing] << instruction
+    @instructions[thing] << instruction #unless @instructions[thing].include?(instruction)
   end
 
   def parse_input(stream)
@@ -147,6 +126,7 @@ private
       end
       add_instruction($1, instruction)
     end
+    make_graph("before")
     merge_duplicates
     loop do
       n = @instructions.size
@@ -175,6 +155,70 @@ private
     coord_add(b, diff)
   end
 
+  def make_graph(tag)
+    edge_style = ->(inst) do
+      case inst.tag
+      when :recip
+        "invis" #"dotted"
+      when :infer
+        "invis" #"dashed"
+      else
+        "solid"
+      end
+    end
+    edge_color = ->(inst) do
+      case inst
+      when OffsetInstruction
+        "black"
+      when BetweenInstruction
+        "blue"
+      when ExtrapolateInstruction
+        "red"
+      else
+        "green"
+      end
+    end
+    edge_attr = ->(inst) { "[style=#{edge_style[inst]},color=#{edge_color[inst]}]" }
+    given = @instructions.select { |_, v| v.any? { it.is_a?(AtInstruction) } }.map(&:first).to_set
+    File.open("7-#{tag}.dot", "w") do |file|
+      file << "digraph {\n"
+      given.each do |thing|
+        file << "#{thing} [color=green]\n"
+      end
+      @locations.keys.each do |thing|
+        file << "#{thing} [color=red]\n" unless given.include?(thing)
+      end
+      @instructions.each do |thing, instructions|
+        instructions.each do |inst|
+          case inst
+          when OffsetInstruction
+            file << "#{thing} -> #{inst.from} #{edge_attr[inst]}\n"
+          when BetweenInstruction
+            file << "#{thing} -> #{inst.a} #{edge_attr[inst]}\n"
+            file << "#{thing} -> #{inst.b} #{edge_attr[inst]}\n"
+          when ExtrapolateInstruction
+            file << "#{inst.a} -> #{inst.b} #{edge_attr[inst]}\n"
+            file << "#{inst.b} -> #{thing} #{edge_attr[inst]}\n"
+          end
+        end
+      end
+      file << "}\n"
+    end
+    `dot -Tpng -Kneato 7-#{tag}.dot > 7-#{tag}.png`
+  end
+
+  def plot_known_locations
+    w = @locations.values.map(&:first).max / 10 + 1
+    h = @locations.values.map(&:last).max / 10 + 1
+    fg = ChunkyPNG::Color.rgb(255, 255, 255)
+    bg = ChunkyPNG::Color.rgb(0, 0, 0)
+    png = ChunkyPNG::Image.new(w, h, bg)
+    @locations.values.each do |x, y|
+      png[x / 10, y / 10] = fg
+    end
+    png.save("7.known_locations.png")
+  end
+
   def infer_between_instructions
     inst_dup = @instructions.dup
     inst_dup.each do |target1, instructions|
@@ -189,15 +233,15 @@ private
 
                 if hop1.dx == hop2.dx && hop1.dy == hop2.dy
                   if target1 == from2
-                    add_instruction(target1, BetweenInstruction.new(from1, target2, true))
+                    add_instruction(target1, BetweenInstruction.new(from1, target2, :infer))
                   elsif target2 == from1
-                    add_instruction(target2, BetweenInstruction.new(from2, target1, true))
+                    add_instruction(target2, BetweenInstruction.new(from2, target1, :infer))
                   end
                 elsif hop1.dx == -hop2.dx && hop1.dy == -hop2.dy
                   if target1 == target2
-                    add_instruction(target1, BetweenInstruction.new(from1, from2, true))
+                    add_instruction(target1, BetweenInstruction.new(from1, from2, :infer))
                   elsif from1 == from2
-                    add_instruction(from1, BetweenInstruction.new(target1, target2, true))
+                    add_instruction(from1, BetweenInstruction.new(target1, target2, :infer))
                   end
                 end
               end
@@ -217,29 +261,29 @@ private
           # target = from + offset_inst.d
           inst_dup.each do |tween, instructions2|
             instructions2.each do |between_inst|
-              if between_inst.is_a?(BetweenInstruction) && !between_inst.inferred
+              if between_inst.is_a?(BetweenInstruction) && between_inst.tag != :infer
                 a = between_inst.a
                 b = between_inst.b
                 # tween = (a + b) / 2
                 if target == tween
                   if from == a
-                    add_instruction(b, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween))
+                    add_instruction(b, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween, :infer))
                   elsif from == b
-                    add_instruction(a, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween))
+                    add_instruction(a, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, tween, :infer))
                   end
                 elsif target == a
                   if from == tween
-                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, b))
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, b, :infer))
                   elsif from == b
-                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, b))
-                    add_instruction(a, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween))
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, b, :infer))
+                    add_instruction(a, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween, :infer))
                   end
                 elsif target == b
                   if from == tween
-                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, a))
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx, offset_inst.dy, a, :infer))
                   elsif from == a
-                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, a))
-                    add_instruction(b, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween))
+                    add_instruction(tween, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, a, :infer))
+                    add_instruction(b, OffsetInstruction.new(offset_inst.dx / 2, offset_inst.dy / 2, tween, :infer))
                   end
                 end
               end
@@ -255,10 +299,10 @@ private
       instructions.each do |inst|
         case inst
         when OffsetInstruction
-          add_instruction(inst.from, OffsetInstruction.new(-inst.dx, -inst.dy, thing))
+          add_instruction(inst.from, OffsetInstruction.new(-inst.dx, -inst.dy, thing, :recip))
         when BetweenInstruction
-          add_instruction(inst.a, ExtrapolateInstruction.new(inst.b, thing))
-          add_instruction(inst.b, ExtrapolateInstruction.new(inst.a, thing))
+          add_instruction(inst.a, ExtrapolateInstruction.new(inst.b, thing, :recip))
+          add_instruction(inst.b, ExtrapolateInstruction.new(inst.a, thing, :recip))
         end
       end
     end
@@ -266,13 +310,22 @@ private
 
   def find_duplicates
     dupes = {}
+    add_dup = ->(thing1, thing2) do
+      dupes[thing1] = ((dupes[thing1] || [thing1]) + (dupes[thing2] || [thing2])).uniq
+      dupes[thing2] = ((dupes[thing2] || [thing2]) + (dupes[thing1] || [thing1])).uniq
+    end
     @instructions.each do |thing1, instructions|
       instructions.each do |inst1|
         @instructions.each do |thing2, instructions2|
           instructions2.each do |inst2|
-            if thing1 != thing2 && inst1 == inst2
-              dupes[thing1] = ((dupes[thing1] || [thing1]) + (dupes[thing2] || [thing2])).uniq
-              dupes[thing2] = ((dupes[thing2] || [thing2]) + (dupes[thing1] || [thing1])).uniq
+            if inst1 == inst2 && thing1 != thing2
+              add_dup[thing1, thing2]
+            elsif inst1.is_a?(BetweenInstruction) && inst2.is_a?(BetweenInstruction) && thing1 == thing2
+              if inst1.a == inst2.a && inst1.b != inst2.b
+                add_dup[inst1.b, inst2.b]
+              elsif inst1.a != inst2.a && inst1.b == inst2.b
+                add_dup[inst1.a, inst2.a]
+              end
             end
           end
         end
@@ -320,11 +373,11 @@ private
   def sub_references(inst, replacements)
     case inst
     when OffsetInstruction
-      OffsetInstruction.new(inst.dx, inst.dy, replacements[inst.from] || inst.from)
+      OffsetInstruction.new(inst.dx, inst.dy, replacements[inst.from] || inst.from, inst.tag)
     when BetweenInstruction
-      BetweenInstruction.new(replacements[inst.a] || inst.a, replacements[inst.b] || inst.b)
+      BetweenInstruction.new(replacements[inst.a] || inst.a, replacements[inst.b] || inst.b, inst.tag)
     when ExtrapolateInstruction
-      ExtrapolateInstruction.new(replacements[inst.a] || inst.a, replacements[inst.b] || inst.b)
+      ExtrapolateInstruction.new(replacements[inst.a] || inst.a, replacements[inst.b] || inst.b, inst.tag)
     else
       inst
     end
@@ -334,5 +387,6 @@ end
 
 finder = ShovelFinder.new
 finder.precache
+finder.explore_further
 puts finder.find('SHOVEL').join(',')
 puts finder.find('X').join(',')
