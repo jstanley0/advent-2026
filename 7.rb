@@ -129,15 +129,10 @@ private
     make_graph("before")
     merge_duplicates
     loop do
-      n = @instructions.size
       infer_between_instructions
-      puts "inferred #{@instructions.size - n} between instructions"
-      n = @instructions.size
       infer_offset_instructions
-      puts "inferred #{@instructions.size - n} offset instructions"
-      n = @instructions.size
       add_reciprocal_instructions
-      puts "added #{@instructions.size - n} recriprocal instructions"
+      add_bad_geometry_inferences
       break unless merge_duplicates
     end
   end
@@ -179,7 +174,7 @@ private
       end
     end
     edge_attr = ->(inst) { "[style=#{edge_style[inst]},color=#{edge_color[inst]}]" }
-    given = @instructions.select { |_, v| v.any? { it.is_a?(AtInstruction) } }.map(&:first).to_set
+    given = @instructions.select { |_, v| v.any?(AtInstruction) }.map(&:first).to_set
     File.open("7-#{tag}.dot", "w") do |file|
       file << "digraph {\n"
       given.each do |thing|
@@ -204,7 +199,7 @@ private
       end
       file << "}\n"
     end
-    `dot -Tpng -Kneato 7-#{tag}.dot > 7-#{tag}.png`
+    `dot -Gsize="100,100" -Tsvg 7-#{tag}.dot > 7-#{tag}.svg`
   end
 
   def plot_known_locations
@@ -303,6 +298,33 @@ private
         when BetweenInstruction
           add_instruction(inst.a, ExtrapolateInstruction.new(inst.b, thing, :recip))
           add_instruction(inst.b, ExtrapolateInstruction.new(inst.a, thing, :recip))
+        end
+      end
+    end
+  end
+
+  def add_bad_geometry_inferences
+    @instructions.each do |thing, instructions|
+      instructions.each do |inst|
+        if inst.is_a?(BetweenInstruction)
+          a_offsets = @instructions[inst.a].select { it.is_a?(OffsetInstruction) }
+          b_offsets = @instructions[inst.b].select { it.is_a?(OffsetInstruction) }
+          if a_offsets.size == 1 && b_offsets.size == 1 &&
+             a_offsets[0].dx == b_offsets[0].dx &&
+             a_offsets[0].dy == b_offsets[0].dy
+            a_from = a_offsets[0].from
+            b_from = b_offsets[0].from
+            a_from_extraps = @instructions[a_from].select { it.is_a?(ExtrapolateInstruction) }
+            b_from_extraps = @instructions[b_from].select { it.is_a?(ExtrapolateInstruction) }
+            if a_from_extraps.size == 1 && b_from_extraps.size == 1 &&
+               a_from_extraps[0].a == b_from && b_from_extraps[0].a == a_from &&
+               a_from_extraps[0].b == b_from_extraps[0].b
+              add_instruction(thing,
+                OffsetInstruction.new(a_offsets[0].dx, a_offsets[0].dy, a_from_extraps[0].b, :infer))
+              add_instruction(a_from_extraps[0].b,
+                OffsetInstruction.new(-a_offsets[0].dx, -a_offsets[0].dy, thing, :recip))
+            end
+          end
         end
       end
     end
