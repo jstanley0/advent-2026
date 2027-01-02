@@ -14,61 +14,38 @@ class ShovelFinder
   ExtrapolateInstruction = Struct.new(:a, :b, :tag) do
     def ==(rhs); rhs.is_a?(ExtrapolateInstruction) && a == rhs.a && b == rhs.b; end
   end
-  class CycleError < StandardError; end
 
   def initialize(stream = ARGF)
     @instructions = {}
     @locations = {}
 
     parse_input(stream)
+
+    make_graph("before")
+    merge_duplicates
+    loop do
+      infer_between_instructions
+      infer_offset_instructions
+      add_reciprocal_instructions
+      add_bad_geometry_inferences
+      break unless merge_duplicates
+    end
+    infer_locations
+    plot_known_locations
+    make_graph("after")
   end
 
-  def find(thing, history = [])
-    sp = " " * history.size
-    puts "#{sp}find(#{thing.inspect}, #{history.inspect})"
-    location = @locations[thing]
-    puts "#{sp}cached => #{location.inspect}" if location
-    return location if location
-
-    puts "#{sp}aborting due to cycle" if history.include?(thing)
-    raise CycleError if history.include?(thing)
-
-    instructions = @instructions[thing]
-    unless instructions
-      if (merged_key = @instructions.keys.find { it.split('_').include?(thing) })
-        puts "substituting merged key #{merged_key} for #{thing}"
-        thing = merged_key
-        instructions = @instructions[thing]
-      end
-    end
-    raise "no instructions for #{thing}" unless instructions
-
-    nh = history + [thing]
-
-    instructions.each_with_index do |inst, i|
-      puts "#{sp}#{thing}: trying instruction #{i} of #{instructions.size}: #{inst.inspect}"
-      begin
-        location = case inst
-        when AtInstruction
-          [inst.x, inst.y]
-        when OffsetInstruction
-          coord_add(find(inst.from, nh), [inst.dx, inst.dy])
-        when BetweenInstruction
-          coord_between(find(inst.a, nh), find(inst.b, nh))
-        when ExtrapolateInstruction
-          coord_extrapolate(find(inst.a, nh), find(inst.b, nh))
-        end
-
-        return @locations[thing] = location
-      rescue CycleError
-        puts "#{sp}rescued, proceeding..."
-      end
+  def find(thing)
+    return @locations[thing] if @locations[thing]
+    if (merged_key = @instructions.keys.find { it.split('_').include?(thing) })
+      puts "substituting merged key #{merged_key} for #{thing}"
+      return @locations[merged_key] if @locations[merged_key]
     end
 
-    raise CycleError, "no non-cyclical instructions for #{thing}"
+    raise "no location known for #{thing}"
   end
 
-  def precache
+  def infer_locations
     @instructions.each do |thing, instructions|
       instructions.select { it.is_a?(AtInstruction) }.each do |inst|
         @locations[thing] ||= [inst.x, inst.y]
@@ -96,13 +73,6 @@ class ShovelFinder
 
       break if @locations.size == last_known_count
     end
-
-    make_graph("after")
-    plot_known_locations
-  end
-
-  def explore_further
-    puts "unique locations: #{@locations.values.uniq.size}"
   end
 
 private
@@ -125,15 +95,6 @@ private
         raise "unrecognized instruction: #{line}"
       end
       add_instruction($1, instruction)
-    end
-    make_graph("before")
-    merge_duplicates
-    loop do
-      infer_between_instructions
-      infer_offset_instructions
-      add_reciprocal_instructions
-      add_bad_geometry_inferences
-      break unless merge_duplicates
     end
   end
 
@@ -408,7 +369,5 @@ private
 end
 
 finder = ShovelFinder.new
-finder.precache
-finder.explore_further
 puts finder.find('SHOVEL').join(',')
 puts finder.find('X').join(',')
